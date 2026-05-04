@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Panel Admin - Caja Piura</title>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        :root { --azul: #005696; --gris: #f8f9fa; --verde: #28a745; }
+        body { font-family: 'Segoe UI', Arial, sans-serif; background: var(--gris); margin: 0; padding: 20px; }
+        .container { max-width: 1100px; margin: auto; background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+        
+        .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid var(--azul); padding-bottom: 15px; margin-bottom: 20px; }
+        .header img { height: 45px; }
+        
+        /* Sistema de Pestañas */
+        .tabs { display: flex; gap: 5px; margin-bottom: 20px; border-bottom: 1px solid #ddd; }
+        .tab-btn { padding: 10px 20px; cursor: pointer; border: none; background: #e9ecef; border-radius: 8px 8px 0 0; font-weight: bold; color: #666; }
+        .tab-btn.active { background: var(--azul); color: white; }
+
+        .actions { margin-bottom: 20px; display: flex; gap: 10px; }
+        .btn { padding: 10px 20px; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; transition: 0.3s; display: flex; align-items: center; gap: 5px; }
+        .btn-refresh { background: var(--azul); color: white; }
+        .btn-excel { background: #217346; color: white; }
+        .btn-check { background: var(--verde); color: white; padding: 5px 10px; font-size: 0.8rem; }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+        th { background: var(--azul); color: white; padding: 12px; text-align: left; }
+        td { padding: 12px; border-bottom: 1px solid #ddd; }
+        tr:hover { background: #f1f1f1; }
+        
+        .badge { padding: 5px 10px; border-radius: 20px; font-size: 0.75rem; font-weight: bold; }
+        .badge-pendiente { background: #ffeeba; color: #856404; }
+        .badge-asignado { background: #d4edda; color: #155724; }
+        
+        .loading { text-align: center; padding: 20px; color: var(--azul); font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="header">
+        <img src="image_486964.png" alt="Caja Piura">
+        <h1>Gestión de Leads - WhatsApp</h1>
+    </div>
+
+    <div class="actions">
+        <button class="btn btn-refresh" onclick="cargarDatos()">🔄 Sincronizar</button>
+        <button class="btn btn-excel" onclick="exportarExcel()">📊 Exportar Excel</button>
+    </div>
+
+    <!-- Pestañas -->
+    <div class="tabs">
+        <button id="tab-pendientes" class="tab-btn active" onclick="cambiarPestaña('Pendiente')">Pendientes</button>
+        <button id="tab-asignados" class="tab-btn" onclick="cambiarPestaña('Asignado')">Asignados</button>
+    </div>
+
+    <div id="loading" class="loading">Cargando registros...</div>
+
+    <table id="tablaLeads" style="display: none;">
+        <thead>
+            <tr>
+                <th>Fecha</th>
+                <th>Cliente</th>
+                <th>DNI</th>
+                <th>Celular</th>
+                <th>Solicitud</th>
+                <th>Acción</th>
+            </tr>
+        </thead>
+        <tbody id="listaCuerpo"></tbody>
+    </table>
+</div>
+
+<script>
+    const S_URL = "https://vudnyvfvdmctohcnaxti.supabase.co";
+    const S_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ1ZG55dmZ2ZG1jdG9oY25heHRpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODAxNjEsImV4cCI6MjA5MjQ1NjE2MX0.Hm52GaCRh0TAfl2_Gx8vsAtGHy2ha9qltbe_1O9zTSk";
+    const _supabase = supabase.createClient(S_URL, S_KEY);
+
+    let datosActuales = [];
+    let pestañaActual = 'Pendiente';
+
+    async function cargarDatos() {
+        document.getElementById('loading').style.display = 'block';
+        document.getElementById('tablaLeads').style.display = 'none';
+
+        const { data, error } = await _supabase
+            .from('registros_caja_piura')
+            .select('*')
+            .order('fecha_registro', { ascending: false });
+
+        if (error) { alert("Error: " + error.message); return; }
+
+        datosActuales = data;
+        filtrarYMostrar();
+    }
+
+    function cambiarPestaña(estado) {
+        pestañaActual = estado;
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.getElementById(`tab-${estado.toLowerCase()}s`).classList.add('active');
+        filtrarYMostrar();
+    }
+
+    function filtrarYMostrar() {
+        const filtrados = datosActuales.filter(d => d.estado === pestañaActual);
+        renderizarTabla(filtrados);
+    }
+
+    function renderizarTabla(leads) {
+        const cuerpo = document.getElementById('listaCuerpo');
+        cuerpo.innerHTML = "";
+
+        leads.forEach(lead => {
+            const fecha = new Date(lead.fecha_registro).toLocaleString();
+            const btnAccion = lead.estado === 'Pendiente' 
+                ? `<button class="btn btn-check" onclick="asignarLead('${lead.id}')">✔️ Asignar</button>` 
+                : `<span class="badge badge-asignado">✅ Asignado</span>`;
+
+            cuerpo.innerHTML += `
+                <tr>
+                    <td>${fecha}</td>
+                    <td><b>${lead.nombres_apellidos}</b></td>
+                    <td>${lead.dni}</td>
+                    <td><a href="https://wa.me/51${lead.celular}" target="_blank">${lead.celular}</a></td>
+                    <td>${lead.tipo_solicitud}</td>
+                    <td>${btnAccion}</td>
+                </tr>
+            `;
+        });
+
+        document.getElementById('loading').style.display = 'none';
+        document.getElementById('tablaLeads').style.display = 'table';
+    }
+
+    async function asignarLead(id) {
+        const { error } = await _supabase
+            .from('registros_caja_piura')
+            .update({ estado: 'Asignado' })
+            .eq('id', id);
+
+        if (error) {
+            alert("No se pudo actualizar: " + error.message);
+        } else {
+            cargarDatos(); // Recargar para mover el registro de pestaña
+        }
+    }
+
+    function exportarExcel() {
+        if (datosActuales.length === 0) return alert("No hay datos");
+        const rows = datosActuales.map(item => ({
+            "Fecha": new Date(item.fecha_registro).toLocaleString(),
+            "Cliente": item.nombres_apellidos,
+            "DNI": item.dni,
+            "Celular": item.celular,
+            "Solicitud": item.tipo_solicitud,
+            "Estado": item.estado
+        }));
+        const ws = XLSX.utils.json_to_sheet(rows);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "Leads");
+        XLSX.writeFile(wb, `Leads_CajaPiura.xlsx`);
+    }
+
+    window.onload = cargarDatos;
+</script>
+</body>
+</html>
